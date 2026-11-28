@@ -10,6 +10,17 @@
     var SCAN_BACKSPACE = [0x0E, 0x8E];
     var SCAN_ENTER = [0x1C, 0x9C];
     var SCAN_CTRL_ALT_DEL = [0x1D, 0x38, 0x53, 0xD3, 0xB8, 0x9D];
+    var SCAN_ESC = [0x01, 0x81];
+    var SCAN_TAB = [0x0F, 0x8F];
+    var SCAN_LEFT = [0xE0, 0x4B, 0xE0, 0xCB];
+    var SCAN_RIGHT = [0xE0, 0x4D, 0xE0, 0xCD];
+    var SCAN_UP = [0xE0, 0x48, 0xE0, 0xC8];
+    var SCAN_DOWN = [0xE0, 0x50, 0xE0, 0xD0];
+    var SCAN_HOME = [0xE0, 0x47, 0xE0, 0xC7];
+    var SCAN_END = [0xE0, 0x4F, 0xE0, 0xCF];
+    var SCAN_PGUP = [0xE0, 0x49, 0xE0, 0xC9];
+    var SCAN_PGDN = [0xE0, 0x51, 0xE0, 0xD1];
+    var SCAN_DEL = [0xE0, 0x53, 0xE0, 0xD3];
 
     var emulator = null;
     var iso_file = null;
@@ -48,6 +59,7 @@
     var touch_wheel_up_btn = el("touch_wheel_up");
     var touch_wheel_down_btn = el("touch_wheel_down");
     var touch_keyboard_btn = el("touch_keyboard");
+    var osk_panel = el("osk_panel");
 
     function decode_base64(b64)
     {
@@ -140,6 +152,10 @@
             // machine to click into
             touch_bar.hidden = !on;
         }
+        if(!on)
+        {
+            show_osk(false);
+        }
         update_touch_bar();
     }
 
@@ -171,6 +187,164 @@
         if(emulator && typeof emulator.mouse_scroll === "function")
         {
             emulator.mouse_scroll(steps);
+        }
+    }
+
+    // The on-screen keyboard: every key of the PC layout, tiny, over the screen. Text
+    // keys send characters (the emulator turns them into the right scancodes), the
+    // service keys send scancodes of their own.
+    function osk_char(label, text, shift, wide)
+    {
+        return { label: label, text: text, shift: shift, wide: !!wide };
+    }
+
+    function osk_scan(label, scan, wide)
+    {
+        return { label: label, scan: scan, wide: !!wide };
+    }
+
+    function osk_letters(letters)
+    {
+        return letters.split("").map(function(letter)
+        {
+            return osk_char(letter, letter, letter.toUpperCase());
+        });
+    }
+
+    function osk_function(number)
+    {
+        var code = number <= 10 ? 0x3A + number : (number === 11 ? 0x57 : 0x58);
+
+        return osk_scan("F" + number, [code, code | 0x80]);
+    }
+
+    var OSK_SHIFT = { label: "⇧", shift_toggle: true };
+
+    var OSK_LAYOUT = [
+        [osk_scan("Esc", SCAN_ESC)].concat([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(osk_function)),
+        [osk_char("`", "`", "~"), osk_char("1", "1", "!"), osk_char("2", "2", "@"),
+            osk_char("3", "3", "#"), osk_char("4", "4", "$"), osk_char("5", "5", "%"),
+            osk_char("6", "6", "^"), osk_char("7", "7", "&"), osk_char("8", "8", "*"),
+            osk_char("9", "9", "("), osk_char("0", "0", ")"), osk_char("-", "-", "_"),
+            osk_char("=", "=", "+"), osk_scan("⌫", SCAN_BACKSPACE)],
+        [osk_scan("Tab", SCAN_TAB)]
+            .concat(osk_letters("qwertyuiop"), [osk_char("[", "[", "{"), osk_char("]", "]", "}"),
+                osk_char("\\", "\\", "|")]),
+        osk_letters("asdfghjkl").concat([osk_char(";", ";", ":"), osk_char("'", "'", "\""),
+            osk_scan("⏎", SCAN_ENTER)]),
+        [OSK_SHIFT].concat(osk_letters("zxcvbnm"), [osk_char(",", ",", "<"),
+            osk_char(".", ".", ">"), osk_char("/", "/", "?"), OSK_SHIFT]),
+        [osk_char("Пробел", " ", " ", true), osk_scan("←", SCAN_LEFT), osk_scan("↑", SCAN_UP),
+            osk_scan("↓", SCAN_DOWN), osk_scan("→", SCAN_RIGHT), osk_scan("Home", SCAN_HOME),
+            osk_scan("End", SCAN_END), osk_scan("PgUp", SCAN_PGUP), osk_scan("PgDn", SCAN_PGDN),
+            osk_scan("Del", SCAN_DEL)],
+    ];
+
+    var osk_shift = false;
+
+    function build_osk()
+    {
+        if(!osk_panel || osk_panel.childElementCount)
+        {
+            return;
+        }
+
+        OSK_LAYOUT.forEach(function(row)
+        {
+            var row_el = document.createElement("div");
+            row_el.className = "osk_row";
+
+            row.forEach(function(key)
+            {
+                var button = document.createElement("button");
+                button.type = "button";
+                button.className = "osk_key" + (key.wide ? " osk_wide" : "") +
+                    (key.shift_toggle ? " osk_mod" : "");
+                button.textContent = key.label;
+                button.title = key.scan ? key.label : "клавиша " + key.label;
+                button.addEventListener("click", function()
+                {
+                    press_osk_key(key);
+                });
+                key.element = button;
+                row_el.appendChild(button);
+            });
+
+            osk_panel.appendChild(row_el);
+        });
+    }
+
+    function set_osk_shift(on)
+    {
+        osk_shift = on;
+
+        OSK_LAYOUT.forEach(function(row)
+        {
+            row.forEach(function(key)
+            {
+                if(key.shift_toggle && key.element)
+                {
+                    key.element.classList.toggle("osk_on", on);
+                }
+            });
+        });
+    }
+
+    function press_osk_key(key)
+    {
+        if(!emulator)
+        {
+            return;
+        }
+
+        if(key.shift_toggle)
+        {
+            set_osk_shift(!osk_shift);
+            return;
+        }
+
+        if(key.scan)
+        {
+            emulator.keyboard_send_scancodes(key.scan);
+        }
+        else
+        {
+            var text = osk_shift && key.shift ? key.shift : key.text;
+
+            if(text)
+            {
+                emulator.keyboard_send_text(text);
+            }
+        }
+
+        if(osk_shift)
+        {
+            set_osk_shift(false);
+        }
+    }
+
+    function osk_visible()
+    {
+        return !!(osk_panel && !osk_panel.hidden);
+    }
+
+    function show_osk(on)
+    {
+        if(!osk_panel)
+        {
+            return;
+        }
+
+        build_osk();
+        osk_panel.hidden = !on;
+
+        if(touch_keyboard_btn)
+        {
+            touch_keyboard_btn.classList.toggle("osk_on", on);
+        }
+        if(on)
+        {
+            set_status("Экранная клавиатура: клавиши идут в гостя, ⇧ — верхний регистр и знаки.");
         }
     }
 
@@ -1596,9 +1770,9 @@
     {
         touch_keyboard_btn.addEventListener("click", function()
         {
-            // The click is the user gesture a phone needs to open its keyboard
-            typing.focus();
-            set_status("Ввод: наберите текст в поле ниже — он уйдёт в гостя.");
+            // Our own keyboard instead of the phone one: it has every key, it is tiny,
+            // and it does not depend on the browser opening a system keyboard
+            show_osk(!osk_visible());
         });
     }
 
