@@ -1539,9 +1539,10 @@
             screen_container: el("screen_container"),
             memory_size: ram_mib * MiB,
             vga_memory_size: 8 * MiB,
-            // A real PC has ACPI tables: guests then find an RSDP, use the ACPI timer and
-            // can power themselves off instead of only halting
-            acpi: true,
+            // ACPI stays off: v86's ACPI is unfinished, and a guest that finds an RSDP
+            // starts polling the PM timer port, which drops out of the JIT on every read
+            // and makes the whole machine crawl.
+            acpi: false,
             bios: { buffer: seabios.buffer },
             vga_bios: { buffer: vgabios.buffer },
             // The hard disk goes first in the boot order when it is present; the

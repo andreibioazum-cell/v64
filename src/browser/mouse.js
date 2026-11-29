@@ -79,10 +79,11 @@ export function MouseAdapter(bus, screen_container)
     {
         if(screen_container)
         {
-            // In touch mode there is no host pointer at all: the only pointer on the
-            // screen is the one the guest draws itself (if it draws one)
+            // As soon as the guest owns the pointer it draws its own cursor, and a host
+            // cursor on top of it would be a second, unrelated arrow that never follows
+            // the guest. Touch mode has no host pointer at all.
             const hide = this.touch_mode ||
-                (this.absolute_mouse && this.enabled && this.emu_enabled);
+                (this.emu_enabled && (this.enabled || this.absolute_mouse));
             screen_container.style.cursor = hide ? "none" : "";
         }
     };
@@ -326,10 +327,12 @@ export function MouseAdapter(bus, screen_container)
     }
 
     // Guests with an absolute pointing device follow this directly, so a tap lands
-    // exactly where the finger was.
+    // exactly where the finger was. Guests without one ignore it, so it is not sent at
+    // all: it would cost a bus message and a device packet on every mouse move.
     function send_absolute(client_x, client_y)
     {
-        if(!screen_container || typeof document === "undefined" || document.pointerLockElement)
+        if(!screen_container || !mouse.absolute_mouse ||
+            typeof document === "undefined" || document.pointerLockElement)
         {
             return;
         }
